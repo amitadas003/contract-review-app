@@ -9,7 +9,7 @@
   const input = document.getElementById("chat-input");
   const messages = document.getElementById("messages");
 
-  const WEBHOOK_URL = "https://amitadas.app.n8n.cloud/webhook-test/18146228-e69f-43bb-a478-f8587818a5f3";
+  const WEBHOOK_URL = (window.APP_CONFIG || {}).WEBHOOK_URL;
   const sendBtn = form.querySelector("button[type=submit]");
   let objectUrl = null;
   let currentFile = null;
@@ -140,6 +140,9 @@
   }
 
   async function askWebhook(message, file) {
+    if (!WEBHOOK_URL || WEBHOOK_URL.startsWith("PASTE_")) {
+      throw new Error("The webhook address is missing. Add it to config.js.");
+    }
     const body = new FormData();
     body.append("file", file, file.name);
     body.append("message", message);
