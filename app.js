@@ -9,10 +9,29 @@
   const input = document.getElementById("chat-input");
   const messages = document.getElementById("messages");
 
-  const WEBHOOK_URL = (window.APP_CONFIG || {}).WEBHOOK_URL;
+  const CONFIG = window.APP_CONFIG || {};
+  const INGEST_WEBHOOK_URL = CONFIG.INGEST_WEBHOOK_URL;
+  const CHAT_WEBHOOK_URL = CONFIG.CHAT_WEBHOOK_URL;
   const sendBtn = form.querySelector("button[type=submit]");
   let objectUrl = null;
-  let currentFile = null;
+  let currentFile = null; // set only once the contract has been indexed
+  let ingestId = 0;       // identifies the latest upload, so stale responses are ignored
+
+  function setChatEnabled(enabled) {
+    input.disabled = !enabled;
+    sendBtn.disabled = !enabled;
+  }
+
+  // Sends the PDF once to the ingestion webhook (binary form-data, field "data").
+  async function ingestFile(file) {
+    if (!INGEST_WEBHOOK_URL || INGEST_WEBHOOK_URL.startsWith("PASTE_")) {
+      throw new Error("The ingestion webhook address is missing. Add it to config.js.");
+    }
+    const body = new FormData();
+    body.append("data", file, file.name);
+    const res = await fetch(INGEST_WEBHOOK_URL, { method: "POST", body });
+    if (!res.ok) throw new Error("Server returned " + res.status + ".");
+  }
 
   // ---- Upload & preview ----
   function showError(msg) {
@@ -28,7 +47,8 @@
       return;
     }
     showError("");
-    currentFile = file;
+    currentFile = null;
+    const myId = ++ingestId;
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(file);
     frame.src = objectUrl;
@@ -38,7 +58,24 @@
     topFile.title = file.name;
     topFile.hidden = false;
     replaceBtn.hidden = false;
-    addMessage("Loaded “" + file.name + "”. What would you like to know?", "bot");
+
+    setChatEnabled(false);
+    const status = addMessage("Indexing contract…", "bot");
+    ingestFile(file).then(
+      () => {
+        if (myId !== ingestId) return;
+        status.remove();
+        currentFile = file;
+        setChatEnabled(true);
+        addMessage("Loaded “" + file.name + "”. What would you like to know?", "bot");
+        input.focus();
+      },
+      (err) => {
+        if (myId !== ingestId) return;
+        status.remove();
+        showError("Couldn’t index the contract. " + err.message + " Please upload it again.");
+      }
+    );
   }
 
   dropzone.addEventListener("click", () => fileInput.click());
@@ -139,14 +176,13 @@
     };
   }
 
-  async function askWebhook(message, file) {
-    if (!WEBHOOK_URL || WEBHOOK_URL.startsWith("PASTE_")) {
-      throw new Error("The webhook address is missing. Add it to config.js.");
+  async function askWebhook(message) {
+    if (!CHAT_WEBHOOK_URL || CHAT_WEBHOOK_URL.startsWith("PASTE_")) {
+      throw new Error("The chat webhook address is missing. Add it to config.js.");
     }
     const body = new FormData();
-    body.append("file", file, file.name);
     body.append("message", message);
-    const res = await fetch(WEBHOOK_URL, { method: "POST", body });
+    const res = await fetch(CHAT_WEBHOOK_URL, { method: "POST", body });
     const raw = await res.text();
     if (!res.ok) throw new Error("Server returned " + res.status + ".");
     return parseReply(raw);
@@ -169,7 +205,7 @@
     sendBtn.disabled = true;
     const typing = showTyping();
     try {
-      const data = await askWebhook(text, currentFile);
+      const data = await askWebhook(text);
       typing.remove();
       addAnswer(data);
     } catch (err) {
@@ -177,8 +213,11 @@
       const el = addMessage("Sorry, I couldn’t get an answer. " + err.message + " Please try again.", "bot");
       el.classList.add("error-msg");
     } finally {
-      sendBtn.disabled = false;
-      input.focus();
+      // Stay disabled if a new upload started indexing while this answer was in flight
+      if (currentFile) {
+        sendBtn.disabled = false;
+        input.focus();
+      }
     }
   });
 })();

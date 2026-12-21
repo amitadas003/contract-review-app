@@ -13,7 +13,7 @@ A simple web app for reading a contract and asking questions about it. Built wit
 
 1. Download or clone this repository.
 2. Make a copy of `config.example.js` and name it `config.js`.
-3. Open `config.js` and replace `PASTE_YOUR_WEBHOOK_URL_HERE` with your own webhook address.
+3. Open `config.js` and replace the two placeholders with your own webhook addresses: `INGEST_WEBHOOK_URL` (receives the PDF once, right after upload) and `CHAT_WEBHOOK_URL` (receives each chat message).
 4. Double-click `index.html` to open it in your browser (Chrome or Edge work best).
 
 `config.js` is listed in `.gitignore`, so your webhook address is never uploaded to GitHub.
