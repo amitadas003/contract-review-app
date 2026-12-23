@@ -16,6 +16,14 @@
   let objectUrl = null;
   let currentFile = null; // set only once the contract has been indexed
   let ingestId = 0;       // identifies the latest upload, so stale responses are ignored
+  let currentContract = "Untitled contract"; // name used to save and look up chat history
+  const shownIds = new Set(); // saved message ids already on screen, to avoid duplicates
+
+  // "Acme NDA (v2).pdf" -> "Acme NDA (v2)"
+  function contractNameFor(file) {
+    const name = ((file && file.name) || "").replace(/\.[^./\\]+$/, "").trim();
+    return name || "Untitled contract";
+  }
 
   function setChatEnabled(enabled) {
     input.disabled = !enabled;
@@ -66,9 +74,11 @@
         if (myId !== ingestId) return;
         status.remove();
         currentFile = file;
+        currentContract = contractNameFor(file);
         setChatEnabled(true);
-        addMessage("Loaded “" + file.name + "”. What would you like to know?", "bot");
+        const loaded = addMessage("Loaded “" + file.name + "”. What would you like to know?", "bot");
         input.focus();
+        restoreHistory(myId, currentContract, loaded); // not awaited: never delays the chat
       },
       (err) => {
         if (myId !== ingestId) return;
@@ -120,7 +130,7 @@
   }
 
   // Builds an assistant bubble: answer, then citations and reasoning beneath it.
-  function addAnswer(data) {
+  function buildAnswer(data) {
     const el = document.createElement("div");
     el.className = "msg bot answer";
 
@@ -158,8 +168,70 @@
       el.appendChild(sec);
     }
 
-    messages.appendChild(el);
+    return el;
+  }
+
+  function addAnswer(data) {
+    messages.appendChild(buildAnswer(data));
     scrollDown();
+  }
+
+  // Shared with the history panel so past chats look identical to live ones.
+  window.ChatUI = {
+    buildAnswer,
+    buildQuestion(text) {
+      const el = document.createElement("div");
+      el.className = "msg user";
+      el.textContent = text;
+      return el;
+    },
+    // Turns a saved chat_messages row into the shape buildAnswer expects.
+    answerFromRow(row) {
+      return {
+        response: row.response,
+        citation: Array.isArray(row.citation) ? row.citation.map(String) : [],
+        reasoning: typeof row.reasoning === "string" ? row.reasoning : "",
+      };
+    },
+  };
+
+  // Saves a finished question/response pair. Fire-and-forget: a failure is only
+  // logged, so chat never shows an error or waits on the database.
+  function saveChat(contract, question, data) {
+    if (!window.ChatStore) return;
+    Promise.resolve()
+      .then(() => window.ChatStore.save({
+        contract_name: contract,
+        question,
+        response: data.response,
+        citation: data.citation.length ? data.citation : null,
+        reasoning: data.reasoning || null,
+      }))
+      .then((row) => {
+        if (row && row.id) shownIds.add(row.id);
+        window.dispatchEvent(new CustomEvent("chat-saved"));
+      })
+      .catch((err) => console.warn("Chat message was not saved:", err));
+  }
+
+  // Shows earlier saved messages for this contract name, above the "Loaded" note.
+  async function restoreHistory(uploadId, contract, anchor) {
+    if (!window.ChatStore) return;
+    try {
+      const rows = await window.ChatStore.loadConversation(contract);
+      if (uploadId !== ingestId || !anchor.isConnected) return; // a newer upload took over
+      const fresh = rows.filter((r) => !shownIds.has(r.id));
+      if (!fresh.length) return;
+      const frag = document.createDocumentFragment();
+      fresh.forEach((r) => {
+        shownIds.add(r.id);
+        frag.append(window.ChatUI.buildQuestion(r.question), buildAnswer(window.ChatUI.answerFromRow(r)));
+      });
+      messages.insertBefore(frag, anchor);
+      scrollDown();
+    } catch (err) {
+      console.warn("Could not load earlier chat history:", err);
+    }
   }
 
   // Normalises the webhook JSON (n8n may wrap it in an array) to {response, citation[], reasoning}.
@@ -204,10 +276,12 @@
     input.value = "";
     sendBtn.disabled = true;
     const typing = showTyping();
+    const contract = currentContract; // captured now, in case a new file is loaded mid-request
     try {
       const data = await askWebhook(text);
       typing.remove();
       addAnswer(data);
+      saveChat(contract, text, data);
     } catch (err) {
       typing.remove();
       const el = addMessage("Sorry, I couldn’t get an answer. " + err.message + " Please try again.", "bot");

@@ -16,6 +16,8 @@ A simple web app for reading a contract and asking questions about it. Built wit
 3. Open `config.js` and replace the two placeholders with your own webhook addresses: `INGEST_WEBHOOK_URL` (receives the PDF once, right after upload) and `CHAT_WEBHOOK_URL` (receives each chat message).
 4. Double-click `index.html` to open it in your browser (Chrome or Edge work best).
 
+Feedback and chat history are stored in Supabase. In `config.js` also set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (the anon / publishable key only; never a service-role key). The `feedback`, `chat_messages` tables and `chat_history_summary` view must exist, with Row Level Security allowing anonymous insert on `feedback` and insert plus select on `chat_messages`.
+
 `config.js` is listed in `.gitignore`, so your webhook address is never uploaded to GitHub.
 
 ### Webhook notes
